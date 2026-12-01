@@ -1,0 +1,22 @@
+# Збірки STM32CubeIDE / CMake
+Debug/
+Release/
+build/
+*.o
+*.d
+*.su
+*.cyclo
+*.elf
+*.map
+*.list
+*.bin
+*.hex
+# Службове
+.metadata/
+*.log
+*.bak
+*.zip
+# Дані тепловізора (великі)
+*.raw
+dataset/
+*_frames/
