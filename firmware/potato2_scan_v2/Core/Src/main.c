@@ -23,6 +23,7 @@
 /* USER CODE BEGIN Includes */
 #include <string.h>
 #include <math.h>
+#include "track.h"     /* прийом цілі з VISION (USART6) і стеження */
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -373,6 +374,7 @@ int main(void)
   tx_hdr.MessageMarker       = 0;
 
   scan_init();
+  track_init(&huart6);                                     /* приймати пакети цілі від VISION */
 
   /* ===== Таблиця LED (PE3 = G, PE4 = B) =====
      Старт:           G -> B -> G+B разом (по 0.15 с)  = прошивка запустилась
@@ -451,6 +453,9 @@ int main(void)
 
     uint8_t esc_ok  = (esc_rx_count > 0) && (now - esc_last_rx_ms < PITCH_LINK_MS) && (esc_faults == 0);
     uint8_t roll_ok = roll_blind || (((now - roll_last_rx_ms) < ROLL_LINK_MS) && (roll_err < 8U));
+    /* --- ціль з камери: track вирішує, чи стежимо (тоді скан зупиняється) --- */
+    uint8_t tracking = (uint8_t)track_step(roll_pos, !roll_blind && roll_ok, esc_angle, esc_ok);
+    target_found = tracking;
     uint8_t scan_run = scan_enable && !target_found && esc_ok && roll_ok;   /* зв'язку з будь-якою віссю нема -> обидві стоять */
 
     /* --- велика вісь: плавний розгін до scan_big_w, безперервне обертання --- */
@@ -472,7 +477,21 @@ int main(void)
       else if (big_w_cur > w_want + dw) big_w_cur -= dw;
       else                              big_w_cur = w_want;
       if (roll_prefix == 1U) big_pos += big_w_cur * dt;
-      roll_send_motion(big_w_cur);
+      if (tracking) {                                      /* стеження: ціль і швидкість дає track */
+        float tp, tv;
+        track_roll(&tp, &tv);
+        if (roll_prefix == 1U) {
+          if (tp > big_hi) tp = big_hi;
+          if (tp < big_lo) tp = big_lo;
+          roll_send_posvel(tp, fabsf(tv) * 1.5f + 0.3f);
+        } else {
+          roll_send_vel(tv);
+        }
+        big_pos = roll_pos;                                /* скан потім продовжиться звідси */
+        big_w_cur = 0.0f;
+      } else {
+        roll_send_motion(big_w_cur);
+      }
     } else {
       /* Помилка/втрата зв'язку з мотором: EXIT кожні 100 мс (мотор відпускає вал). УВАГА: CAN Timeout = 0,
          тобто якщо кадри фізично не доходять, мотор триматиме останню команду. */
@@ -500,6 +519,14 @@ int main(void)
     }
     if (pitch_enable && esc_ok) {
       float t = pitch_cmd * PITCH_DIR + PITCH_CENTER_RAD;
+      if (tracking) {                                      /* стеження: кут малої осі дає track */
+        t = track_pitch();
+        if (t > PITCH_HI_EFF) t = PITCH_HI_EFF;            /* у межах ходу скану (кабель камери) */
+        if (t < PITCH_LO_EFF) t = PITCH_LO_EFF;
+        pitch_cmd = (t - PITCH_CENTER_RAD) * PITCH_DIR;    /* скан потім продовжиться звідси */
+        pitch_v_cur = 0.0f;
+      }
+      track_note_cmd(roll_prefix == 1U ? big_pos : roll_pos, t);
       if (t >  PITCH_LIMIT_RAD) { t =  PITCH_LIMIT_RAD; }
       if (t < -PITCH_LIMIT_RAD) { t = -PITCH_LIMIT_RAD; }
       esc_send(t, 1);
