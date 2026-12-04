@@ -62,6 +62,8 @@
 #define PITCH_AMP        0.5f     /* pitch: гойдання +A / -A рад відносно положення при ввімкненні ESC1 (ESC1 обмежує ±1) */
 #define PITCH_DIR        1.0f     /* -1.0f щоб інвертувати */
 #define PITCH_LINK_MS    500U     /* немає кадрів ESC1 довше -> стоп */
+#define PITCH_LED_DIAG   1        /* 1 = світлодіоди показують стан ESC1 (а не roll): G блимає = кадри 0x380 приходять, B горить = у ESC1 є fault */
+#define PITCH_AUTO_ACK   1        /* 1 = якщо ESC1 повідомляє fault, раз на 1 с слати "скинути fault" (cmd 2) */
 #define LED_G            GPIO_PIN_3   /* PE3 зелений (перевірено 30.10: на цій платі кольори в hwdef переплутані) */
 #define LED_B            GPIO_PIN_4   /* PE4 синій */
 /* діапазони MIT і зворотного зв'язку: збігаються з PMAX 12.5 / TMAX 10 з програми; V ±200 з мануалу 5.4 */
@@ -402,13 +404,20 @@ int main(void)
       if (tgt < P_MIN + 0.1f) tgt = P_MIN + 0.1f;
       roll_send_posvel(tgt, ROLL_BLIND_V);              /* кадр 0x101: float позиція + float швидкість, мануал 5.2/5.5 */
       roll_poll();
+#if !(PITCH_ENABLE && PITCH_LED_DIAG)
       if (roll_rx_count - blink_b >= 50U) { blink_b = roll_rx_count; HAL_GPIO_TogglePin(GPIOE, LED_G); }
       if (roll_rx_count > 0) { float dp = roll_pos - center; led(LED_B, dp > 0.03f || dp < -0.03f); }
+#else
+      if (esc_rx_count - blink_b >= 25U) { blink_b = esc_rx_count; HAL_GPIO_TogglePin(GPIOE, LED_G); }   /* ~2 Гц, якщо ESC1 шле кожні 10 мс */
+      led(LED_B, esc_faults != 0);
+#endif
 #if PITCH_ENABLE
       {                                                 /* pitch: рух, лише коли ESC1 на зв'язку і без помилок */
         uint8_t esc_ok = (esc_rx_count > 0) && (now - esc_last_rx_ms < PITCH_LINK_MS) && (esc_faults == 0);
         float pt = ((((now / ROLL_DEMO_MS) & 1U) == 0U) ? PITCH_AMP : -PITCH_AMP) * PITCH_DIR;
+        static uint32_t ack_ms = 0;
         if (esc_ok) esc_send(pt, 1);
+        else if (PITCH_AUTO_ACK && esc_faults != 0 && now - ack_ms >= 1000U) { ack_ms = now; esc_send(0.0f, 2); }
         else        esc_send(0.0f, 0);                  /* стоп; перші кадри також "стоп", поки ESC1 не відповів */
       }
 #endif
