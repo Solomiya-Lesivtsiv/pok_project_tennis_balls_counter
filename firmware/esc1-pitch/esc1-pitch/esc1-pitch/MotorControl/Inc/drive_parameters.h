@@ -99,9 +99,9 @@
 #define DEFAULT_TORQUE_COMPONENT_A          0
 #define DEFAULT_FLUX_COMPONENT_A            0
 
-#define PID_POSITION_KP_GAIN                6000
+#define PID_POSITION_KP_GAIN                4000
 #define PID_POSITION_KI_GAIN                1000
-#define PID_POSITION_KD_GAIN                150
+#define PID_POSITION_KD_GAIN                100
 #define PID_POSITION_KPDIV                  1024
 #define PID_POSITION_KIDIV                  32768
 #define PID_POSITION_KDDIV                  16
