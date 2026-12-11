@@ -45,7 +45,8 @@
  */
 #define CAN_ID_CMD          0x300U
 #define CAN_ID_STATE        0x380U
-#define CAN_ANGLE_LIMIT_RAD 2.5f     /* target is clamped to +-this (must match PITCH_LIMIT_RAD on Stellar) */
+#define CAN_ANGLE_LIMIT_RAD 2.5f     /* target is clamped to +-this */
+#define CAN_SMOOTH_ALPHA        0.015f   /* target smoothing per 1 ms: more = sharper, less = smoother (0.015..0.1). Kills the 100 Hz stop-go buzz */
 #define CAN_SLEW_RAD_PER_MS 0.002f   /* max command speed = 2 rad/s */
 #define CAN_STATE_PERIOD_MS 10U
 #define CAN_TERM_ENABLE     0        /* 1 = turn on ESC1 120 Ohm (PC14) */
@@ -212,6 +213,7 @@ static void CAN_Cmd_Poll(void)
     {
       if (!can_have_target) { can_cmd_angle = MC_GetCurrentPosition1(); can_have_target = 1; }
       float e = can_target - can_cmd_angle;
+      e *= CAN_SMOOTH_ALPHA;                       /* smooth approach instead of jerking to every new target */
       if (e >  CAN_SLEW_RAD_PER_MS) { e =  CAN_SLEW_RAD_PER_MS; }
       if (e < -CAN_SLEW_RAD_PER_MS) { e = -CAN_SLEW_RAD_PER_MS; }
       can_cmd_angle += e;
