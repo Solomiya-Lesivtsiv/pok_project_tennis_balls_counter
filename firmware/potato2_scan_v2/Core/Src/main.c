@@ -23,6 +23,7 @@
 /* USER CODE BEGIN Includes */
 #include <string.h>
 #include <math.h>
+#include "track.h"     /* прийом цілі з VISION (USART6) і стеження */
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -42,7 +43,7 @@
 #define FOV_V_DEG         15.0f   /* TODO: вертикальне поле зору сенсора, град */
 #define SCAN_OVERLAP      0.25f   /* перекриття сусідніх проходів (0.25 = 25%) */
 #define PITCH_LO_RAD     -1.8f   /* нижня межа ходу малої осі, рад (абсолютна, від нуля = положення при вмиканні) */
-#define PITCH_HI_RAD      1.2f   /* верхня межа ходу малої осі, рад. Якщо вісь "зупиняється на секунду" біля одного краю -- там упор:
+#define PITCH_HI_RAD      -1.3f   /* верхня межа ходу малої осі, рад. Якщо вісь "зупиняється на секунду" біля одного краю -- там упор:
                                      зменшіть хід з цього боку на 0.05..0.1 (LO менш від'ємне або HI менше) */
 /* межі, обрізані до PITCH_LIMIT_RAD ЗАЗДАЛЕГІДЬ: цілі за лімітом не буває, тому "мертвої зони" з зупинкою на краю немає */
 #define PITCH_LO_EFF      ((PITCH_LO_RAD) < -(PITCH_LIMIT_RAD) ? -(PITCH_LIMIT_RAD) : (PITCH_LO_RAD))
@@ -52,8 +53,8 @@
 #define PITCH_ACCEL       8.0f    /* прискорення малої осі на розвороті, рад/с^2 (менше = плавніше, менше шуму) */
 #define SENSOR_EXPOSURE_S 0.010f  /* TODO: час експозиції/кадру сенсора, с */
 #define BLUR_FRAC         0.25f   /* за час кадру ціль не має зміщуватись більше ніж на цю частку поля зору */
-#define PITCH_MAX_SPEED   1.5f    /* макс швидкість малої осі, рад/с (ESC1 обмежує зміну цілі 2 рад/с) */
-#define BIG_SPEED_MANUAL  0.5f    /* рад/с: задати швидкість великої осі вручну (0 = авто з покриття). Більше за авто = між проходами малої осі
+#define PITCH_MAX_SPEED   0.01f    /* макс швидкість малої осі, рад/с (ESC1 обмежує зміну цілі 2 рад/с) */
+#define BIG_SPEED_MANUAL  0.15f    /* рад/с: задати швидкість великої осі вручну (0 = авто з покриття). Більше за авто = між проходами малої осі
                                      з'являються дірки, мала вісь при цьому йде на макс. швидкості */
 #define BIG_MAX_SPEED     2.0f    /* макс швидкість великої осі, рад/с (для першого тесту краще 1.0) */
 #define BIG_ACCEL         1.0f    /* розгін/гальмування великої осі, рад/с^2 */
@@ -94,6 +95,8 @@
 /* Private variables ---------------------------------------------------------*/
 
 FDCAN_HandleTypeDef hfdcan1;
+
+UART_HandleTypeDef huart6;
 
 /* USER CODE BEGIN PV */
 FDCAN_TxHeaderTypeDef tx_hdr;
@@ -142,6 +145,7 @@ void SystemClock_Config(void);
 static void MPU_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_FDCAN1_Init(void);
+static void MX_USART6_UART_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -349,6 +353,7 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_FDCAN1_Init();
+  MX_USART6_UART_Init();
   /* USER CODE BEGIN 2 */
   FDCAN_FilterTypeDef f = {0};
   f.IdType       = FDCAN_STANDARD_ID;
@@ -373,6 +378,7 @@ int main(void)
   tx_hdr.MessageMarker       = 0;
 
   scan_init();
+  track_init(&huart6);                                     /* приймати пакети цілі від VISION */
 
   /* ===== Таблиця LED (PE3 = G, PE4 = B) =====
      Старт:           G -> B -> G+B разом (по 0.15 с)  = прошивка запустилась
@@ -437,7 +443,7 @@ int main(void)
   float big_lo = origin - ROLL_RANGE_RAD, big_hi = origin + ROLL_RANGE_RAD;
   if (big_lo < P_MIN + 0.5f) big_lo = P_MIN + 0.5f;        /* режим 1: не виходити за шкалу мотора */
   if (big_hi > P_MAX - 0.5f) big_hi = P_MAX - 0.5f;
-/* USER CODE END 2 */
+  /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
@@ -451,6 +457,9 @@ int main(void)
 
     uint8_t esc_ok  = (esc_rx_count > 0) && (now - esc_last_rx_ms < PITCH_LINK_MS) && (esc_faults == 0);
     uint8_t roll_ok = roll_blind || (((now - roll_last_rx_ms) < ROLL_LINK_MS) && (roll_err < 8U));
+    /* --- ціль з камери: track вирішує, чи стежимо (тоді скан зупиняється) --- */
+    uint8_t tracking = (uint8_t)track_step(roll_pos, !roll_blind && roll_ok, esc_angle, esc_ok);
+    target_found = tracking;
     uint8_t scan_run = scan_enable && !target_found && esc_ok && roll_ok;   /* зв'язку з будь-якою віссю нема -> обидві стоять */
 
     /* --- велика вісь: плавний розгін до scan_big_w, безперервне обертання --- */
@@ -472,7 +481,21 @@ int main(void)
       else if (big_w_cur > w_want + dw) big_w_cur -= dw;
       else                              big_w_cur = w_want;
       if (roll_prefix == 1U) big_pos += big_w_cur * dt;
-      roll_send_motion(big_w_cur);
+      if (tracking) {                                      /* стеження: ціль і швидкість дає track */
+        float tp, tv;
+        track_roll(&tp, &tv);
+        if (roll_prefix == 1U) {
+          if (tp > big_hi) tp = big_hi;
+          if (tp < big_lo) tp = big_lo;
+          roll_send_posvel(tp, fabsf(tv) * 1.5f + 0.3f);
+        } else {
+          roll_send_vel(tv);
+        }
+        big_pos = roll_pos;                                /* скан потім продовжиться звідси */
+        big_w_cur = 0.0f;
+      } else {
+        roll_send_motion(big_w_cur);
+      }
     } else {
       /* Помилка/втрата зв'язку з мотором: EXIT кожні 100 мс (мотор відпускає вал). УВАГА: CAN Timeout = 0,
          тобто якщо кадри фізично не доходять, мотор триматиме останню команду. */
@@ -500,6 +523,14 @@ int main(void)
     }
     if (pitch_enable && esc_ok) {
       float t = pitch_cmd * PITCH_DIR + PITCH_CENTER_RAD;
+      if (tracking) {                                      /* стеження: кут малої осі дає track */
+        t = track_pitch();
+        if (t > PITCH_HI_EFF) t = PITCH_HI_EFF;            /* у межах ходу скану (кабель камери) */
+        if (t < PITCH_LO_EFF) t = PITCH_LO_EFF;
+        pitch_cmd = (t - PITCH_CENTER_RAD) * PITCH_DIR;    /* скан потім продовжиться звідси */
+        pitch_v_cur = 0.0f;
+      }
+      track_note_cmd(roll_prefix == 1U ? big_pos : roll_pos, t);
       if (t >  PITCH_LIMIT_RAD) { t =  PITCH_LIMIT_RAD; }
       if (t < -PITCH_LIMIT_RAD) { t = -PITCH_LIMIT_RAD; }
       esc_send(t, 1);
@@ -518,7 +549,7 @@ int main(void)
     led(LED_B, (esc_faults != 0) || (!roll_blind && roll_err >= 8U));
 
     HAL_Delay(10);                                         /* 100 Гц */
-/* USER CODE END WHILE */
+    /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
   }
@@ -637,6 +668,54 @@ static void MX_FDCAN1_Init(void)
 }
 
 /**
+  * @brief USART6 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_USART6_UART_Init(void)
+{
+
+  /* USER CODE BEGIN USART6_Init 0 */
+
+  /* USER CODE END USART6_Init 0 */
+
+  /* USER CODE BEGIN USART6_Init 1 */
+
+  /* USER CODE END USART6_Init 1 */
+  huart6.Instance = USART6;
+  huart6.Init.BaudRate = 115200;
+  huart6.Init.WordLength = UART_WORDLENGTH_8B;
+  huart6.Init.StopBits = UART_STOPBITS_1;
+  huart6.Init.Parity = UART_PARITY_NONE;
+  huart6.Init.Mode = UART_MODE_TX_RX;
+  huart6.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+  huart6.Init.OverSampling = UART_OVERSAMPLING_16;
+  huart6.Init.OneBitSampling = UART_ONE_BIT_SAMPLE_DISABLE;
+  huart6.Init.ClockPrescaler = UART_PRESCALER_DIV1;
+  huart6.AdvancedInit.AdvFeatureInit = UART_ADVFEATURE_NO_INIT;
+  if (HAL_UART_Init(&huart6) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_UARTEx_SetTxFifoThreshold(&huart6, UART_TXFIFO_THRESHOLD_1_8) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_UARTEx_SetRxFifoThreshold(&huart6, UART_RXFIFO_THRESHOLD_1_8) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_UARTEx_DisableFifoMode(&huart6) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN USART6_Init 2 */
+
+  /* USER CODE END USART6_Init 2 */
+
+}
+
+/**
   * @brief GPIO Initialization Function
   * @param None
   * @retval None
@@ -652,6 +731,7 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOE_CLK_ENABLE();
   __HAL_RCC_GPIOH_CLK_ENABLE();
   __HAL_RCC_GPIOD_CLK_ENABLE();
+  __HAL_RCC_GPIOC_CLK_ENABLE();
 
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(GPIOE, GPIO_PIN_3|GPIO_PIN_4, GPIO_PIN_RESET);
