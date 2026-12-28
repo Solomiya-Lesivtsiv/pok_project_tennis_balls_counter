@@ -1,0 +1,12 @@
+{
+    // Скрипти в simulation/ додають ці папки в sys.path під час запуску; тут те саме для Pylance і Pylint.
+    "python.analysis.extraPaths": [
+        "./simulation/sensor",
+        "./simulation/fpga_ad7380",
+        "./simulation/closed_loop"
+    ],
+    "pylint.args": [
+        "--init-hook=import sys; sys.path[:0] = [r'${workspaceFolder}/simulation/' + d for d in ('sensor', 'fpga_ad7380', 'closed_loop')]",
+        "--disable=wrong-import-position"
+    ]
+}
