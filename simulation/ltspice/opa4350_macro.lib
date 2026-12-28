@@ -1,0 +1,16 @@
+* Simplified OPA4350 macromodel (one channel), for LTspice / ngspice.
+* NOT the TI model: gain 120 dB, GBW 38 MHz, 2nd pole 150 MHz, input capacitance 6.5 pF,
+* voltage noise 7 nV/rtHz, output limited to the rails (10 mV). Pins: inp inn vcc vee out
+.subckt OPA4350M inp inn vcc vee out
+Ccmp inp vee 6.5p
+Ccmn inn vee 6.5p
+Rn   inp inp1 2.96k
+Gm   0 n1 inp1 inn 1m
+R1   n1 0 1G
+C1   n1 0 4.19p
+E2   n2 0 n1 0 1
+R2   n2 n3 1
+C2   n3 0 1.06n
+Bout n4 0 V = min(max(V(n3), V(vee) + 0.01), V(vcc) - 0.01)
+Rout n4 out 40
+.ends OPA4350M

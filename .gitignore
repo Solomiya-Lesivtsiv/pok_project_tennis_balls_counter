@@ -20,3 +20,8 @@ build/
 *.raw
 dataset/
 *_frames/
+# Python
+__pycache__/
+*.pyc
+# Відео (великі, генеруються скриптами)
+*.mp4

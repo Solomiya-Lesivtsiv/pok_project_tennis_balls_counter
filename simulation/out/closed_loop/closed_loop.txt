@@ -1,0 +1,46 @@
+========================================================================
+ CLOSED-LOOP SIMULATION (one axis)
+========================================================================
+ CAMERA
+   latency / rate        56.6 ms / 30 fps
+   pixel / field of view 0.025 deg / +-8 deg
+ PHOTODIODE
+   latency / rate        0.1 ms / 5 kHz
+   target distance       50 m (target power ASSUMED)
+ MOTOR (ASSUMED)
+   time constant         30 ms, command delay 2 ms
+   limits                300 deg/s, 1500 deg/s^2 (command <= 250 deg/s, firmware <= 172 deg/s)
+
+========================================================================
+ WORST CASE: target 180 deg/s, 300 deg/s^2
+========================================================================
+   stage / variant               rms, deg  max, deg   lost  PD ctrl
+   1  camera, firmware (KP=3)      92.882   153.824   97 %        -
+   1  camera, tuned (KP=20)         3.547     4.995    0 %        -
+   2  camera + photodiode           0.300     0.423    0 %    100 %
+   2  + spot 30 % larger            0.399     0.562    0 %    100 %
+
+========================================================================
+ MODERATE: target 30 deg/s, 50 deg/s^2
+========================================================================
+   stage / variant               rms, deg  max, deg   lost  PD ctrl
+   1  camera, firmware (KP=3)       2.122     3.057    0 %        -
+   1  camera, tuned (KP=20)         0.590     0.846    0 %        -
+   2  camera + photodiode           0.050     0.071    0 %    100 %   ok
+   2  + spot 30 % larger            0.067     0.094    0 %    100 %   ok
+   (lost = error beyond the camera FOV; PD ctrl = time the photodiode is in control;
+    ok = max error below the 0.25 deg target size)
+
+========================================================================
+ WHAT LIMITS STAGE 2
+========================================================================
+   motor velocity lag    a * (T + delay) = 9.6 deg/s
+   -> position error     lag / KP2 = 0.24 deg  (KP2 = 40)
+   -> with the photodiode the error is set by the motor and controller, not the sensor
+   photodiode linear zone is +-0.14 deg: a larger error means
+   working on the bend of the S-curve
+
+========================================================================
+ PLOT
+========================================================================
+   simulation/out/closed_loop/closed_loop.png

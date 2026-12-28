@@ -1,0 +1,91 @@
+========================================================================
+ SIGNAL CHAIN:  photodiode XL-M30-8017-TO5 -> OPA4350 TIA -> THS4551 -> AD7380-4
+========================================================================
+ TIA
+   Rf / Cf / Cd          10000 kOhm / 0.5 pF / 160 pF
+   bandwidth (-3 dB)     31.8 kHz
+   output swing          2.5 V (dark) -> 0.2 V (saturation)
+   channel full scale    230 nA
+ SIGNAL (ASSUMED: 500 mW laser, diffuse target, lens D 25 mm)
+   total photocurrent    10.9 uA at 1 m, falls as 1/d^2
+   daylight background   79 nA per sector (3 nm filter)
+ ADC DRIVER (THS4551)
+   gain / pole           0.866 / 102 kHz   (Vdiff = 0.866 * I * Rf)
+ ADC (AD7380-4)
+   range / resolution    +-2.5 V differential / 16 bit
+   1 LSB                 76.3 uV
+   signal uses           40 % of the range (26107 codes)
+   sampling              1000 kHz per channel (max 4 MHz)
+   averaging             200 samples -> output 5.0 kHz
+ NOISE PER SAMPLE (before averaging)
+   AD7380 own noise        56.0 uV rms   (ASSUMED)
+   TIA after THS4551      563.7 uV rms
+   total                  566.5 uV rms = 7.43 LSB
+   after 200-sample avg    0.35 LSB (TIA)
+   -> noise >= 0.5 LSB: it dithers the quantisation, averaging reduces both
+   -> the TIA noise dominates (op-amp voltage noise times Cd / Cf at high frequency)
+========================================================================
+
+========================================================================
+ S-CURVE (noise-free), lens f = 16 mm
+========================================================================
+   spot sigma      slope           linear zone   field of view
+           mm       1/mm              mm / deg  (sum>50%), deg
+        0.050      12.96       +-0.02 / +-0.07          +-3.56
+        0.075       8.32       +-0.04 / +-0.14          +-3.56
+        0.150       3.97       +-0.10 / +-0.36          +-3.53
+
+========================================================================
+ LENS CHOICE (spot sigma = 0.075 mm)
+========================================================================
+    f, mm   linear zone, deg   field of view, deg   1 mm on detector
+       10             +-0.23               +-5.68           5.71 deg
+       16             +-0.14               +-3.56           3.58 deg
+       25             +-0.09               +-2.28           2.29 deg
+
+========================================================================
+ RESOLUTION (noise rms, one axis, spot at the centre)
+========================================================================
+   distance, m    day, deg  night, deg
+           3.0     0.00002     0.00001
+          16.9     0.00017     0.00008
+          94.9     0.00547     0.00213
+         533.5     6.85769     0.07812
+        3000.0    11.22086     6.23960
+   -> better than 1 camera pixel (0.025 deg) up to 169 m (day), 300 m (night)
+      (target power is ASSUMED; without laser modulation, 5 kHz output)
+
+========================================================================
+ WITH LASER MODULATION (5 kHz square wave, synchronous detection, SNR = 10 per sector)
+========================================================================
+   input noise at 5 kHz  68 fA/sqrt(Hz) night, 84 fA/sqrt(Hz) day (8 nA background)
+       lens               rho          B = 1 Hz         B = 10 Hz        B = 100 Hz   km, night
+     D25 mm  0.05 / 0.2 / 0.5       0.7/1.3/2.0       0.4/0.7/1.1       0.2/0.4/0.7
+     D50 mm  0.05 / 0.2 / 0.5       1.3/2.4/3.6       0.7/1.4/2.2       0.4/0.8/1.3
+    D100 mm  0.05 / 0.2 / 0.5       2.4/4.4/6.4       1.4/2.7/4.0       0.8/1.6/2.4
+   (D50 and D100 rows are the same case as the table of the board review)
+
+========================================================================
+ TIA SATURATION (channel full scale 230 nA)
+========================================================================
+   whole spot in one sector        saturates closer than 8.55 m (day)
+   spot at centre (1/4 per sector) saturates closer than 3.80 m
+
+   check with spot offset 0.05 mm:
+   distance, m  X expected  X measured
+           3.0       0.399       0.113   <- SATURATION
+           6.0       0.399       0.399
+          10.0       0.399       0.399
+          20.0       0.399       0.399
+
+========================================================================
+ EXAMPLE trk_link.h PACKET (FINE, 0.001 deg units)
+========================================================================
+   X = 0.5  ->  angle 0.232 deg
+   packet: aa 55 01 00 03 ff 00 00 00 00 e8 00 d3 ff 00 01 78 04
+
+========================================================================
+ PLOTS
+========================================================================
+   simulation/out/sensor/scurve.png
+   simulation/out/sensor/resolution.png

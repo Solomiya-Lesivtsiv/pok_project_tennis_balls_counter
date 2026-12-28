@@ -9,6 +9,7 @@
 | `firmware/stellar/` | Головна прошивка Stellar: керує обома осями по CAN | Stellar H7V2 (STM32H743) |
 | `firmware/esc1-pitch/` | Прошивка драйвера малого мотора (MCSDK 6.4.2 + CAN-команди) | B-G431B-ESC1 (STM32G431) + GM2804 + магнітний енкодер |
 | `vision/` | Запис і конвертація відео з тепловізора, далі трекінг | Rockchip RV1126 «VISION ver1.4» + USB-тепловізор |
+| `simulation/` | Моделі фотодіода, FPGA-обробки та замкненого контуру, див. [simulation/README.md](simulation/README.md) | без заліза |
 | `docs/` | Протокол CAN, підключення, живлення | |
 | `archive/` | Старі тести (енкодер на TIM4 тощо) | B-G431B-ESC1 |
 
