@@ -1,0 +1,34 @@
+==============================================================================
+ CLOSED LOOP WITH TIA + THS4551 + AD7380-4 + FPGA (fpga_ad7380)
+==============================================================================
+   chain                 spot -> TIA -> THS4551 -> AD7380 (1 MSPS) -> golden.py (= quad_proc.v)
+   window / latency      200 samples / 0.192 ms
+   target distance       50 m
+   FPGA sum, full spot   ~98863 (AD7380 codes x 200)
+   FPGA threshold S_MIN  551015 (stage 4, chosen for 15 m)  /  49432 (50 % of full at 50 m)
+
+==============================================================================
+ WORST CASE: target 180 deg/s, 300 deg/s^2
+==============================================================================
+   photodiode model                        rms, deg  max, deg  PD ctrl
+   formula (closed_loop_sim.py)               0.300     0.423    100 %
+   AD7380 + FPGA, S_MIN=551015                3.546     5.005      0 %
+   AD7380 + FPGA, S_MIN=49432                 0.301     0.424    100 %
+   formula, spot 30 % larger                  0.399     0.563    100 %
+   AD7380 S_MIN=49432, spot+30%               0.400     0.563    100 %
+
+==============================================================================
+ MODERATE: target 30 deg/s, 50 deg/s^2
+==============================================================================
+   photodiode model                        rms, deg  max, deg  PD ctrl
+   formula (closed_loop_sim.py)               0.050     0.071    100 %   ok
+   AD7380 + FPGA, S_MIN=551015                0.590     0.846      0 %
+   AD7380 + FPGA, S_MIN=49432                 0.050     0.072    100 %   ok
+   formula, spot 30 % larger                  0.067     0.094    100 %   ok
+   AD7380 S_MIN=49432, spot+30%               0.067     0.096    100 %   ok
+   (PD ctrl = time the photodiode is in control; ok = max error below the target size)
+
+==============================================================================
+ PLOT
+==============================================================================
+   simulation/out/closed_loop/closed_loop_ad7380.png
