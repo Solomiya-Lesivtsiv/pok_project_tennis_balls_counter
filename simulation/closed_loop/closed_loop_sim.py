@@ -19,8 +19,9 @@ What is modelled (all in degrees and seconds):
               X is converted to an angle with the CALIBRATION S-curve (spot sigma = 0.075 mm); the
               real spot can differ (focus, distance): the "spot +30 %" variant shows the effect.
 -------------------------------------------------------------------------------------------------
-  CONTROLLER  same as track.c on the Stellar: alpha-beta filter, look-ahead by T_LEAD,
-              velocity = ff + KP * (target - angle). Control loop runs at 1 kHz.
+  CONTROLLER  alpha-beta filter, velocity = ff + KP * (target - angle), 1 kHz; gains tuned here.
+              The "firmware" variant follows firmware/stellar (track.c) instead: position-velocity
+              mode of the big motor and release of a too fast target.
 -------------------------------------------------------------------------------------------------
 
 This is a ONE-axis model: it shows how much the camera latency degrades accuracy and what the
@@ -53,20 +54,27 @@ CMD_DELAY_S = 0.002 #EDIT    # command delay (CAN 1 Mbit/s + processing in the d
 V_MAX = 300.0                # motor velocity limit, deg/s
 A_MAX = 1500.0               # motor acceleration limit, deg/s^2
 V_CMD_MAX = 250.0            # velocity command limit of the tuned variants, deg/s
-V_CMD_MAX_FW = math.degrees(3.0)   # firmware: TRK_ROLL_VMAX = 3 rad/s = 172 deg/s (track.h),
-                                   # LESS than the required 180 deg/s
 
 # CONTROLLER (as in track.c)
 CTRL_HZ = 1000.0
-KP1 = 3.0                    # 1/s, camera loop (TRK_ROLL_KP)
-ALPHA1, BETA1 = 0.7, 0.3     # alpha-beta for the 30 fps camera (TRK_ALPHA/BETA)
-LEAD_S = 0.030               # look-ahead, s
+ALPHA1, BETA1 = 0.7, 0.3     # alpha-beta for the 30 fps camera in the tuned variants
 KP2 = 40.0                   # 1/s, photodiode loop (ASSUMPTION: tuned in simulation)
-KP1_TUNED = 20.0             # 1/s, tuned camera gain (firmware currently uses 3)
+KP1_TUNED = 20.0             # 1/s, tuned camera gain (firmware uses FW_KP)
 LEAD_TUNED = 0.0             # in velocity mode position integrates velocity: at constant velocity
                         # there is no lag, so a 30 ms look-ahead just adds an offset of v * 0.03 s
 THETA2 = 0.98                # alpha-beta smoothing for 5 kHz:
                              # alpha = 1 - theta^2, beta = (1 - theta)^2
+
+# FINAL FIRMWARE (firmware/stellar: track.h, track.c, main.c), variant "firmware"
+FW_KP = 2.2                  # TRK_ROLL_KP, 1/s
+FW_VMAX = math.degrees(1.5)  # TRK_ROLL_VMAX, rad/s -> deg/s (limit of the velocity setpoint)
+FW_ALPHA, FW_BETA = 0.6, 0.15            # TRK_ALPHA / TRK_BETA
+FW_LEAD_S = 0.030            # TRK_LEAD_S
+FW_GATE_DEG = 6.0            # outlier gate of the camera filter
+FW_LOST_S = 0.3              # TRK_LOST_MS: no target longer -> hold the last point
+FW_FAST_DEG_S = math.degrees(2.5)        # TRK_FAST_RAD_S: faster target ...
+FW_FAST_S = 0.3                          # ... for TRK_FAST_MS -> the firmware releases it
+FW_POS_KP = 20.0             # ASSUMPTION: gain of the GL60 internal position loop, 1/s (ROLL_MODE 1)
 
 # CAMERA
 CAM_HZ = 30.0
@@ -235,8 +243,8 @@ def target_profile(v_max, a_max, n):
     return amp * (1.0 - np.cos(w * t))
 
 
-def run(v_max, a_max, use_pd, rng, kp1=KP1, lead1=LEAD_S, kp2=KP2, lead2=0.0, sigma_true=SIGMA_CAL_MM,
-        v_cmd_max=V_CMD_MAX):
+def run(v_max, a_max, use_pd, rng, kp1=KP1_TUNED, lead1=LEAD_TUNED, kp2=KP2, lead2=0.0, sigma_true=SIGMA_CAL_MM,
+        fw=None):
     """Simulate one axis tracking the target for T_END seconds with step DT.
 
     Every step: the camera (30 fps) and the photodiode (5 kHz) take measurements that reach their
@@ -252,7 +260,9 @@ def run(v_max, a_max, use_pd, rng, kp1=KP1, lead1=LEAD_S, kp2=KP2, lead2=0.0, si
         kp1, lead1:   camera loop gain, 1/s, and look-ahead, s.
         kp2, lead2:   photodiode loop gain, 1/s, and look-ahead, s.
         sigma_true:   real spot sigma on the photodiode, mm (calibration uses SIGMA_CAL_MM).
-        v_cmd_max:    velocity command limit, deg/s.
+        fw:           None, or a dict for the final firmware (camera only): its filter, KP, limits and the
+                      position-velocity mode of the big motor. Key "pos_kp" is read, "released" (s) is
+                      written if the firmware drops the target; the simulation stops there.
     Returns:
         (t, err, used_pd, th_t): time, s; pointing error target - axis, deg;
         bool array "photodiode in control"; target angle, deg.
@@ -270,7 +280,11 @@ def run(v_max, a_max, use_pd, rng, kp1=KP1, lead1=LEAD_S, kp2=KP2, lead2=0.0, si
         w = f - i
         return th_a[i] + w * (th_a[i + 1] - th_a[i])
 
-    f1 = AB(ALPHA1, BETA1, gate_deg=3.0, min_dt=0.0005)
+    if fw is None:
+        f1 = AB(ALPHA1, BETA1, gate_deg=3.0, min_dt=0.0005)
+    else:
+        f1 = AB(FW_ALPHA, FW_BETA, gate_deg=FW_GATE_DEG, min_dt=0.0005, lost_s=3.0)   # TRK_GIVEUP_MS
+    cmd_pos, fast_since = 0.0, None
     a2, b2 = 1 - THETA2 ** 2, (1 - THETA2) ** 2
     f2 = AB(a2, b2, gate_deg=0.5, min_dt=1e-6)
     pd = Photodiode(D_M, rng, sigma_true) if use_pd else None
@@ -316,17 +330,37 @@ def run(v_max, a_max, use_pd, rng, kp1=KP1, lead1=LEAD_S, kp2=KP2, lead2=0.0, si
                 f, kp, lead, state_pd = f2, kp2, lead2, True
             else:
                 f, kp, lead, state_pd = f1, kp1, lead1, False
-            if f.init:
-                pr = f.predict(t + lead)
-                v_cmd = max(-v_cmd_max, min(v_cmd_max, f.om + kp * (pr - th_a[k])))
-            else:
+            if fw is None:
                 v_cmd = 0.0
-            cmd_q.append((t + CMD_DELAY_S, v_cmd))
+                if f.init:
+                    pr = f.predict(t + lead)
+                    v_cmd = max(-V_CMD_MAX, min(V_CMD_MAX, f.om + kp * (pr - th_a[k])))
+                cmd_q.append((t + CMD_DELAY_S, v_cmd))
+            elif f1.init:                                      # track.c + main.c, ROLL_MODE 1
+                if t - f1.t > FW_LOST_S:                       # TRK_LOST: hold the last point
+                    out_vel = max(-FW_VMAX, min(FW_VMAX, FW_KP * (cmd_pos - th_a[k])))
+                else:
+                    if abs(f1.om) > FW_FAST_DEG_S:
+                        fast_since = t if fast_since is None else fast_since
+                        if t - fast_since > FW_FAST_S:
+                            fw["released"] = t
+                            return np.arange(k) * DT, (th_t - th_a)[:k], used_pd[:k], th_t[:k]
+                    else:
+                        fast_since = None
+                    cmd_pos = f1.predict(t + FW_LEAD_S)
+                    out_vel = max(-FW_VMAX, min(FW_VMAX, f1.om + FW_KP * (cmd_pos - th_a[k])))
+                # roll_send_posvel(position, speed limit = |vel| * 1.5 + 0.3 rad/s)
+                cmd_q.append((t + CMD_DELAY_S, (cmd_pos, abs(out_vel) * 1.5 + math.degrees(0.3))))
         used_pd[k] = state_pd
         while cmd_q and cmd_q[0][0] <= t:                      # command reaches the motor after a delay
             v_applied = cmd_q.popleft()[1]
+        if fw is not None and isinstance(v_applied, tuple):    # internal position loop of the motor
+            pos, vlim = v_applied
+            v_set = max(-vlim, min(vlim, fw["pos_kp"] * (pos - th_a[k])))
+        else:
+            v_set = v_applied
 
-        a = max(-A_MAX, min(A_MAX, (v_applied - v) / T_MOTOR))  # motor: first-order lag + limits
+        a = max(-A_MAX, min(A_MAX, (v_set - v) / T_MOTOR))  # motor: first-order lag + limits
         v = max(-V_MAX, min(V_MAX, v + a * DT))
         if k < n:
             th_a[k + 1] = th_a[k] + v * DT
@@ -358,20 +392,24 @@ def main():
     print(f"   target distance       {D_M:g} m (target power ASSUMED)")
     print(" MOTOR (ASSUMED)")
     print(f"   time constant         {T_MOTOR * 1e3:.0f} ms, command delay {CMD_DELAY_S * 1e3:.0f} ms")
-    print(f"   limits                {V_MAX:g} deg/s, {A_MAX:g} deg/s^2 (command <= {V_CMD_MAX:g} deg/s, firmware <= {V_CMD_MAX_FW:.0f} deg/s)")
+    print(f"   limits                {V_MAX:g} deg/s, {A_MAX:g} deg/s^2 (command <= {V_CMD_MAX:g} deg/s)")
+    print(" FIRMWARE (firmware/stellar, camera only)")
+    print(f"   KP / alpha / beta     {FW_KP:g} / {FW_ALPHA:g} / {FW_BETA:g}, TRK_ROLL_VMAX {FW_VMAX:.0f} deg/s")
+    print(f"   big motor             position-velocity mode, position loop {FW_POS_KP:g} 1/s (ASSUMED)")
+    print(f"   releases the target   faster than {FW_FAST_DEG_S:.0f} deg/s for {FW_FAST_S * 1e3:.0f} ms")
 
     scenarios = [("WORST CASE: target 180 deg/s, 300 deg/s^2", 180.0, 300.0),
                  ("MODERATE: target 30 deg/s, 50 deg/s^2", 30.0, 50.0)]
 
-    variants = [  # plot label, table label, photodiode?, KP1, lead1, real spot size, colour
-        ("stage 1: camera, firmware gains (KP=3, 30 ms look-ahead)", "1  camera, firmware (KP=3)",
-         False, KP1, LEAD_S, SIGMA_CAL_MM, "tab:red"),
+    variants = [  # plot label, table label, photodiode?, firmware?, real spot size, colour
+        ("stage 1: camera, final firmware", "1  camera, final firmware",
+         False, True, SIGMA_CAL_MM, "tab:red"),
         ("stage 1: camera, tuned (KP=20, no look-ahead)", "1  camera, tuned (KP=20)",
-         False, KP1_TUNED, LEAD_TUNED, SIGMA_CAL_MM, "tab:orange"),
+         False, False, SIGMA_CAL_MM, "tab:orange"),
         ("stage 2: camera (tuned) + photodiode", "2  camera + photodiode",
-         True, KP1_TUNED, LEAD_TUNED, SIGMA_CAL_MM, "tab:blue"),
+         True, False, SIGMA_CAL_MM, "tab:blue"),
         ("stage 2, spot 30 % larger than calibrated", "2  + spot 30 % larger",
-         True, KP1_TUNED, LEAD_TUNED, SIGMA_OFF_MM, "tab:purple"),
+         True, False, SIGMA_OFF_MM, "tab:purple"),
     ]
 
     fig, axes = plt.subplots(len(scenarios), 1, figsize=(8.5, 7.5), sharex=True)
@@ -381,13 +419,15 @@ def main():
         print(f" {name}")
         print(line)
         print(f"   {'stage / variant':28s} {'rms, deg':>9s} {'max, deg':>9s} {'lost':>6s} {'PD ctrl':>8s}")
-        for label, short, use_pd, kp1, lead1, sig_true, color in variants:
-            t, err, used_pd, _ = run(vm, am, use_pd, rng, kp1=kp1, lead1=lead1, sigma_true=sig_true,
-                                  v_cmd_max=V_CMD_MAX_FW if kp1 == KP1 else V_CMD_MAX)
+        for label, short, use_pd, is_fw, sig_true, color in variants:
+            fw = {"pos_kp": FW_POS_KP} if is_fw else None
+            t, err, used_pd, _ = run(vm, am, use_pd, rng, sigma_true=sig_true, fw=fw)
             rms, mx = stats(err, t)
             lost = 100.0 * np.mean(np.abs(err[t >= 0.3]) > CAM_HALF_FOV_DEG)
             pd_ctrl = f"{100.0 * np.mean(used_pd[t >= 0.3]):.0f} %" if use_pd else "-"
             ok = "   ok" if mx < TARGET_TOL_DEG else ""
+            if fw and "released" in fw:
+                ok = f"   releases the target at t = {fw['released']:.2f} s (numbers up to then)"
             print(f"   {short:28s} {rms:9.3f} {mx:9.3f} {lost:4.0f} % {pd_ctrl:>8s}{ok}")
             ax.semilogy(t[::20], np.maximum(np.abs(err[::20]), 1e-5), color=color, lw=0.9, label=label)
         ax.axhline(TARGET_TOL_DEG, color="k", ls="--", lw=0.8, label=f"target size {TARGET_TOL_DEG} deg")
@@ -395,6 +435,16 @@ def main():
         ax.set_ylabel("|pointing error|, deg")
         ax.set_title(name.lower())
         ax.grid(alpha=0.3, which="both"); ax.legend(fontsize=8, loc="lower right")
+    print("\n" + line)
+    print(" FIRMWARE: SENSITIVITY TO THE ASSUMED POSITION LOOP OF THE MOTOR")
+    print(line)
+    for name, vm, am in scenarios:
+        for pos_kp in (10.0, 20.0, 40.0):
+            fw = {"pos_kp": pos_kp}
+            t, err, _, _ = run(vm, am, False, np.random.default_rng(SEED), fw=fw)
+            rms, mx = stats(err, t)
+            note = f"released at {fw['released']:.2f} s" if "released" in fw else "tracked"
+            print(f"   {vm:3.0f} deg/s, position loop {pos_kp:2.0f} 1/s   rms {rms:7.3f}  max {mx:7.3f}  {note}")
     print(f"   (lost = error beyond the camera FOV; PD ctrl = time the photodiode is in control;"
           f"\n    ok = max error below the {TARGET_TOL_DEG} deg target size)")
 
