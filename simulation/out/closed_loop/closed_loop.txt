@@ -9,14 +9,18 @@
    target distance       50 m (target power ASSUMED)
  MOTOR (ASSUMED)
    time constant         30 ms, command delay 2 ms
-   limits                300 deg/s, 1500 deg/s^2 (command <= 250 deg/s, firmware <= 172 deg/s)
+   limits                300 deg/s, 1500 deg/s^2 (command <= 250 deg/s)
+ FIRMWARE (firmware/stellar, camera only)
+   KP / alpha / beta     2.2 / 0.6 / 0.15, TRK_ROLL_VMAX 86 deg/s
+   big motor             position-velocity mode, position loop 20 1/s (ASSUMED)
+   releases the target   faster than 143 deg/s for 300 ms
 
 ========================================================================
  WORST CASE: target 180 deg/s, 300 deg/s^2
 ========================================================================
    stage / variant               rms, deg  max, deg   lost  PD ctrl
-   1  camera, firmware (KP=3)      92.882   153.824   97 %        -
-   1  camera, tuned (KP=20)         3.547     4.995    0 %        -
+   1  camera, final firmware      100.967   179.587   94 %        -
+   1  camera, tuned (KP=20)         3.547     4.992    0 %        -
    2  camera + photodiode           0.300     0.423    0 %    100 %
    2  + spot 30 % larger            0.399     0.562    0 %    100 %
 
@@ -24,10 +28,20 @@
  MODERATE: target 30 deg/s, 50 deg/s^2
 ========================================================================
    stage / variant               rms, deg  max, deg   lost  PD ctrl
-   1  camera, firmware (KP=3)       2.122     3.057    0 %        -
-   1  camera, tuned (KP=20)         0.590     0.846    0 %        -
+   1  camera, final firmware        0.982     1.387    0 %        -
+   1  camera, tuned (KP=20)         0.591     0.862    0 %        -
    2  camera + photodiode           0.050     0.071    0 %    100 %   ok
    2  + spot 30 % larger            0.067     0.094    0 %    100 %   ok
+
+========================================================================
+ FIRMWARE: SENSITIVITY TO THE ASSUMED POSITION LOOP OF THE MOTOR
+========================================================================
+   180 deg/s, position loop 10 1/s   rms 120.595  max 208.859  tracked
+   180 deg/s, position loop 20 1/s   rms 100.967  max 179.587  tracked
+   180 deg/s, position loop 40 1/s   rms  72.433  max 113.512  tracked
+    30 deg/s, position loop 10 1/s   rms   1.865  max   2.638  tracked
+    30 deg/s, position loop 20 1/s   rms   0.982  max   1.384  tracked
+    30 deg/s, position loop 40 1/s   rms   0.720  max   1.030  tracked
    (lost = error beyond the camera FOV; PD ctrl = time the photodiode is in control;
     ok = max error below the 0.25 deg target size)
 
